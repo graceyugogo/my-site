@@ -1,0 +1,1287 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>靜謐時光 · 3D 沉浸式倒數計時器</title>
+    <!-- 引入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 引入 Three.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- 引入 Google Fonts: Noto Sans TC & Inter 打造精緻字體層次 -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@200;300;400;500&family=Noto+Sans+TC:wght@200;300;400;500&display=swap" rel="stylesheet">
+    
+    <style>
+        :root {
+            --glass-bg: rgba(15, 23, 42, 0.32);
+            --glass-border: rgba(255, 255, 255, 0.14);
+            --glass-highlight: rgba(255, 255, 255, 0.25);
+            --glow-color: rgba(52, 211, 153, 0.55);
+        }
+
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #030712;
+            font-family: 'Inter', 'Noto Sans TC', sans-serif;
+            color: #ffffff;
+        }
+
+        /* 3D WebGL 畫布容器 */
+        #canvas-container {
+            position: fixed;
+            inset: 0;
+            z-index: 0;
+            cursor: grab;
+        }
+        #canvas-container:active {
+            cursor: grabbing;
+        }
+
+        /* 場景切換柔焦過渡遮罩 */
+        #scene-fade-overlay {
+            position: fixed;
+            inset: 0;
+            background: radial-gradient(circle at center, rgba(2,6,23,0.2) 0%, rgba(2,6,23,0.92) 100%);
+            z-index: 1;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.9s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        /* 玻璃擬態元件 */
+        .glass-panel {
+            background: var(--glass-bg);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            border: 1px solid var(--glass-border);
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35), inset 0 1px 0 var(--glass-highlight);
+        }
+
+        .glass-pill {
+            background: rgba(255, 255, 255, 0.06);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            transition: all 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+
+        .glass-pill:hover {
+            background: rgba(255, 255, 255, 0.15);
+            border-color: rgba(255, 255, 255, 0.35);
+            transform: translateY(-1px);
+        }
+
+        .glass-pill.active {
+            background: rgba(255, 255, 255, 0.22);
+            border-color: rgba(255, 255, 255, 0.6);
+            box-shadow: 0 0 24px var(--glow-color);
+        }
+
+        /* 3D 懸浮計時器容器 */
+        #timer-3d-wrapper {
+            perspective: 1200px;
+            transform-style: preserve-3d;
+        }
+
+        #timer-card {
+            transform-style: preserve-3d;
+            transition: transform 0.12s ease-out;
+        }
+
+        /* 超大計時數字樣式 */
+        .timer-digits {
+            font-family: 'Inter', sans-serif;
+            font-weight: 200;
+            font-variant-numeric: tabular-nums;
+            letter-spacing: -0.04em;
+            line-height: 0.95;
+            background: linear-gradient(180deg, #ffffff 30%, rgba(255, 255, 255, 0.72) 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            filter: drop-shadow(0 12px 28px rgba(0, 0, 0, 0.5)) drop-shadow(0 0 36px var(--glow-color));
+            transition: filter 1s ease, transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+        }
+
+        /* 每秒脈衝特效 */
+        @keyframes pulseTick {
+            0% {
+                transform: scale(1.03) translateZ(24px);
+                filter: drop-shadow(0 12px 28px rgba(0, 0, 0, 0.5)) drop-shadow(0 0 55px var(--glow-color)) brightness(1.25);
+            }
+            100% {
+                transform: scale(1) translateZ(0px);
+                filter: drop-shadow(0 12px 28px rgba(0, 0, 0, 0.5)) drop-shadow(0 0 36px var(--glow-color)) brightness(1);
+            }
+        }
+
+        .tick-pulse {
+            animation: pulseTick 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+
+        /* 光環擴散波紋特效 */
+        @keyframes rippleExpand {
+            0% {
+                transform: translate(-50%, -50%) scale(0.75);
+                opacity: 0.75;
+                border-width: 2px;
+            }
+            100% {
+                transform: translate(-50%, -50%) scale(1.9);
+                opacity: 0;
+                border-width: 0.5px;
+            }
+        }
+
+        .pulse-ring {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 300px;
+            height: 300px;
+            border-radius: 50%;
+            border: 1.5px solid var(--glow-color);
+            pointer-events: none;
+            animation: rippleExpand 1.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+
+        @media (min-width: 768px) {
+            .pulse-ring {
+                width: 460px;
+                height: 460px;
+            }
+        }
+
+        /* 音樂等化器跳動動畫 */
+        @keyframes eqBounce {
+            0%, 100% { height: 4px; }
+            50% { height: 14px; }
+        }
+        .eq-bar {
+            width: 2.5px;
+            border-radius: 99px;
+            background-color: currentColor;
+            height: 4px;
+            transition: height 0.2s ease;
+        }
+        .playing .eq-bar:nth-child(1) { animation: eqBounce 0.85s infinite ease-in-out 0.0s; }
+        .playing .eq-bar:nth-child(2) { animation: eqBounce 0.65s infinite ease-in-out 0.2s; }
+        .playing .eq-bar:nth-child(3) { animation: eqBounce 1.05s infinite ease-in-out 0.35s; }
+
+        /* 自訂音量滑桿 */
+        input[type="range"] {
+            -webkit-appearance: none;
+            background: rgba(255, 255, 255, 0.22);
+            height: 4px;
+            border-radius: 99px;
+            outline: none;
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 14px;
+            height: 14px;
+            border-radius: 50%;
+            background: #ffffff;
+            cursor: pointer;
+            box-shadow: 0 0 10px rgba(255, 255, 255, 0.85);
+            transition: transform 0.2s;
+        }
+        input[type="range"]::-webkit-slider-thumb:hover {
+            transform: scale(1.25);
+        }
+
+        /* 純淨沉浸模式過渡 */
+        .ui-layer {
+            transition: opacity 0.6s cubic-bezier(0.22, 1, 0.36, 1), transform 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        body.zen-mode .ui-chrome {
+            opacity: 0;
+            pointer-events: none;
+            transform: translateY(14px);
+        }
+        body.zen-mode .ui-top-chrome {
+            opacity: 0;
+            pointer-events: none;
+            transform: translateY(-14px);
+        }
+
+        /* 隱藏數字輸入框預設箭頭 */
+        input[type="number"]::-webkit-inner-spin-button,
+        input[type="number"]::-webkit-outer-spin-button {
+            -webkit-appearance: none;
+            margin: 0;
+        }
+        input[type="number"] {
+            -moz-appearance: textfield;
+        }
+    </style>
+</head>
+<body class="antialiased selection:bg-white/20">
+
+    <!-- 3D WebGL 渲染畫布 -->
+    <div id="canvas-container"></div>
+    <!-- 場景切換柔焦過渡層 -->
+    <div id="scene-fade-overlay"></div>
+
+    <!-- 主介面層 -->
+    <div class="relative z-10 w-full h-full flex flex-col justify-between p-4 sm:p-6 md:p-8 pointer-events-none">
+
+        <!-- 頂部控制列：風景場景輪播 & 純淨模式開關 -->
+        <header class="ui-layer ui-top-chrome w-full flex flex-wrap items-center justify-between gap-3 pointer-events-auto">
+            <!-- 目前風景狀態與自動輪播開關 -->
+            <div class="flex items-center gap-2.5">
+                <div class="glass-panel px-4 py-2 rounded-full flex items-center gap-2.5">
+                    <span id="scene-indicator-dot" class="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_12px_#34d399] transition-colors duration-1000"></span>
+                    <span class="text-xs sm:text-sm font-light tracking-widest text-white/95" id="current-scene-label">極光雪夜</span>
+                </div>
+
+                <!-- 自動輪播開關 -->
+                <button id="btn-auto-rotate" title="自動輪播風景 (每30秒切換)" class="glass-pill active px-3.5 py-2 rounded-full flex items-center gap-1.5 text-xs text-white/90 cursor-pointer">
+                    <svg class="w-3.5 h-3.5 transition-transform duration-700" id="icon-auto-rotate" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                    </svg>
+                    <span class="hidden sm:inline">風景輪播</span>
+                </button>
+            </div>
+
+            <!-- 3個唯美風景手動切換膠囊 -->
+            <div class="glass-panel p-1 rounded-full flex items-center gap-1">
+                <button data-scene="0" class="scene-btn glass-pill active px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-light text-white cursor-pointer">
+                    極光雪夜
+                </button>
+                <button data-scene="1" class="scene-btn glass-pill px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-light text-white/80 cursor-pointer">
+                    晨霧森林
+                </button>
+                <button data-scene="2" class="scene-btn glass-pill px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-light text-white/80 cursor-pointer">
+                    靜謐星海
+                </button>
+            </div>
+
+            <!-- 右側功能按鈕：純淨沉浸模式 & 全螢幕 -->
+            <div class="flex items-center gap-2">
+                <button id="btn-zen-mode" title="純淨模式 (隱藏介面)" class="glass-pill p-2.5 rounded-full text-white/85 hover:text-white cursor-pointer">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                    </svg>
+                </button>
+                <button id="btn-fullscreen" title="切換全螢幕" class="glass-pill p-2.5 rounded-full text-white/85 hover:text-white cursor-pointer">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" />
+                    </svg>
+                </button>
+            </div>
+        </header>
+
+        <!-- 中央核心：3D 懸浮超大倒數計時器 -->
+        <main class="relative flex-1 flex flex-col items-center justify-center my-auto">
+            <!-- 波紋特效生成容器 -->
+            <div id="ripple-container" class="absolute inset-0 pointer-events-none overflow-hidden"></div>
+
+            <div id="timer-3d-wrapper" class="relative flex flex-col items-center justify-center pointer-events-auto">
+                <div id="timer-card" class="flex flex-col items-center justify-center px-6 py-8 rounded-3xl">
+                    
+                    <!-- 狀態提示小標籤 -->
+                    <div id="timer-status-badge" class="mb-3 px-3.5 py-1 rounded-full bg-white/5 border border-white/10 text-[11px] sm:text-xs tracking-[0.25em] uppercase text-white/70 font-light">
+                        READY · 專注時刻
+                    </div>
+
+                    <!-- 超大倒數數字 (點擊可直接編輯時間) -->
+                    <div id="timer-display-trigger" title="點擊自訂倒數時間" class="cursor-pointer group relative flex items-center justify-center">
+                        <div id="timer-digits" class="timer-digits text-[6.8rem] sm:text-[11rem] md:text-[15rem] lg:text-[18.5rem] select-none">
+                            25:00
+                        </div>
+                        <!-- 懸停微提示 -->
+                        <span class="ui-layer ui-chrome opacity-0 group-hover:opacity-100 transition-opacity duration-300 absolute -bottom-5 text-xs text-white/60 tracking-widest">
+                            點擊修改時間
+                        </span>
+                    </div>
+
+                    <!-- 快速時間設定膠囊 -->
+                    <div class="ui-layer ui-chrome mt-7 flex flex-wrap items-center justify-center gap-2.5 sm:gap-3">
+                        <button data-mins="5" class="preset-btn glass-pill px-4 sm:px-5 py-2 rounded-full text-sm sm:text-base font-light text-white/85 cursor-pointer">5 分鐘</button>
+                        <button data-mins="15" class="preset-btn glass-pill px-4 sm:px-5 py-2 rounded-full text-sm sm:text-base font-light text-white/85 cursor-pointer">15 分鐘</button>
+                        <button data-mins="25" class="preset-btn glass-pill active px-4 sm:px-5 py-2 rounded-full text-sm sm:text-base font-light text-white cursor-pointer">25 分鐘</button>
+                        <button data-mins="45" class="preset-btn glass-pill px-4 sm:px-5 py-2 rounded-full text-sm sm:text-base font-light text-white/85 cursor-pointer">45 分鐘</button>
+                        <button data-mins="60" class="preset-btn glass-pill px-4 sm:px-5 py-2 rounded-full text-sm sm:text-base font-light text-white/85 cursor-pointer">60 分鐘</button>
+                        <button id="btn-open-custom" class="glass-pill px-4 sm:px-5 py-2 rounded-full text-sm sm:text-base font-light text-white/85 cursor-pointer flex items-center gap-1.5">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6"/></svg>
+                            自訂
+                        </button>
+                    </div>
+
+                    <!-- 主要播放 / 暫停 / 重置控制按鈕 -->
+                    <div class="ui-layer ui-chrome mt-6 flex items-center gap-4">
+                        <button id="btn-reset" title="重置計時" class="glass-pill p-3.5 rounded-full text-white/80 hover:text-white cursor-pointer">
+                            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                            </svg>
+                        </button>
+
+                        <button id="btn-start-pause" class="glass-panel hover:bg-white/20 px-9 py-3.5 rounded-full flex items-center gap-2.5 text-sm sm:text-base font-normal tracking-widest text-white shadow-[0_0_30px_rgba(255,255,255,0.15)] transition-all duration-300 cursor-pointer active:scale-95">
+                            <svg id="icon-play" class="w-5 h-5 fill-current" viewBox="0 0 24 24">
+                                <path d="M8 5v14l11-7z"/>
+                            </svg>
+                            <svg id="icon-pause" class="w-5 h-5 fill-current hidden" viewBox="0 0 24 24">
+                                <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/>
+                            </svg>
+                            <span id="text-start-pause">開始專注</span>
+                        </button>
+                    </div>
+
+                </div>
+            </div>
+        </main>
+
+        <!-- 底部控制列：3 種療癒環境音樂選擇 & 音量控制 -->
+        <footer class="ui-layer ui-chrome w-full flex flex-col sm:flex-row items-center justify-between gap-3 pointer-events-auto">
+            <!-- 3 首療癒音樂選擇器 -->
+            <div class="glass-panel p-1.5 rounded-full flex flex-wrap items-center justify-center gap-1.5">
+                <button data-music="0" class="music-btn glass-pill px-4 py-2 rounded-full flex items-center gap-2 text-xs sm:text-sm font-light text-white/85 cursor-pointer">
+                    <div class="flex items-end gap-[2px] h-3.5 text-emerald-300">
+                        <span class="eq-bar"></span><span class="eq-bar"></span><span class="eq-bar"></span>
+                    </div>
+                    <span>空靈頌缽</span>
+                </button>
+
+                <button data-music="1" class="music-btn glass-pill px-4 py-2 rounded-full flex items-center gap-2 text-xs sm:text-sm font-light text-white/85 cursor-pointer">
+                    <div class="flex items-end gap-[2px] h-3.5 text-sky-300">
+                        <span class="eq-bar"></span><span class="eq-bar"></span><span class="eq-bar"></span>
+                    </div>
+                    <span>林間細雨</span>
+                </button>
+
+                <button data-music="2" class="music-btn glass-pill px-4 py-2 rounded-full flex items-center gap-2 text-xs sm:text-sm font-light text-white/85 cursor-pointer">
+                    <div class="flex items-end gap-[2px] h-3.5 text-indigo-300">
+                        <span class="eq-bar"></span><span class="eq-bar"></span><span class="eq-bar"></span>
+                    </div>
+                    <span>深海星語</span>
+                </button>
+            </div>
+
+            <!-- 音量調整與音效狀態 -->
+            <div class="glass-panel px-4 py-2 rounded-full flex items-center gap-3">
+                <button id="btn-mute" title="靜音 / 取消靜音" class="text-white/80 hover:text-white cursor-pointer">
+                    <svg id="icon-vol-on" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
+                    </svg>
+                    <svg id="icon-vol-off" class="w-4 h-4 hidden text-rose-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2" />
+                    </svg>
+                </button>
+                <input id="volume-slider" type="range" min="0" max="1" step="0.01" value="0.6" class="w-24 sm:w-28">
+            </div>
+        </footer>
+    </div>
+
+    <!-- 純淨模式恢復按鈕 (僅在 Zen Mode 顯示) -->
+    <button id="btn-exit-zen" title="顯示控制介面" class="fixed bottom-6 right-6 z-20 glass-pill p-3 rounded-full text-white/70 hover:text-white opacity-0 pointer-events-none transition-opacity duration-500 cursor-pointer">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" />
+        </svg>
+    </button>
+
+    <!-- 自訂時間彈出視窗 (Modal) -->
+    <div id="custom-time-modal" class="fixed inset-0 z-30 flex items-center justify-center bg-black/60 backdrop-blur-md opacity-0 pointer-events-none transition-opacity duration-300 p-4">
+        <div class="glass-panel w-full max-w-xs p-6 rounded-3xl flex flex-col items-center gap-5 transform scale-95 transition-transform duration-300" id="custom-modal-card">
+            <h3 class="text-base font-normal tracking-widest text-white/90">設定倒數時間</h3>
+            
+            <div class="flex items-center justify-center gap-3">
+                <div class="flex flex-col items-center">
+                    <input id="input-minutes" type="number" min="0" max="180" value="25" class="w-20 h-16 text-center text-3xl font-light bg-white/10 border border-white/20 rounded-2xl text-white focus:outline-none focus:border-white/60">
+                    <span class="text-[11px] text-white/60 mt-1.5 tracking-wider">分鐘</span>
+                </div>
+                <span class="text-2xl font-light text-white/50 pb-5">:</span>
+                <div class="flex flex-col items-center">
+                    <input id="input-seconds" type="number" min="0" max="59" value="00" class="w-20 h-16 text-center text-3xl font-light bg-white/10 border border-white/20 rounded-2xl text-white focus:outline-none focus:border-white/60">
+                    <span class="text-[11px] text-white/60 mt-1.5 tracking-wider">秒鐘</span>
+                </div>
+            </div>
+
+            <div class="w-full flex items-center gap-3 mt-1">
+                <button id="btn-cancel-custom" class="flex-1 py-2.5 rounded-full glass-pill text-xs text-white/80 cursor-pointer">取消</button>
+                <button id="btn-confirm-custom" class="flex-1 py-2.5 rounded-full bg-white/25 hover:bg-white/35 border border-white/40 text-xs font-medium text-white cursor-pointer transition-colors">確認設定</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 時間結束完成提示彈窗 -->
+    <div id="finish-toast" class="fixed top-20 left-1/2 -translate-x-1/2 z-30 glass-panel px-6 py-3 rounded-full flex items-center gap-3 opacity-0 pointer-events-none transition-all duration-500 -translate-y-4">
+        <span class="w-2.5 h-2.5 rounded-full bg-amber-300 animate-ping"></span>
+        <span class="text-sm font-light tracking-widest text-white">時間到 · 感謝這段靜謐時光</span>
+        <button id="btn-dismiss-toast" class="ml-2 text-xs text-white/60 hover:text-white underline cursor-pointer">關閉</button>
+    </div>
+
+    <script>
+        /**
+         * ============================================================================
+         * 1. 程序化療癒音樂引擎 (Web Audio API - 無需外部音檔，即時合成 3 種沉浸音效)
+         * ============================================================================
+         */
+        class AmbientAudioEngine {
+            constructor() {
+                this.ctx = null;
+                this.masterGain = null;
+                this.currentTrack = -1; // -1: 關閉, 0: 空靈頌缽, 1: 林間細雨, 2: 深海星語
+                this.volume = 0.6;
+                this.isMuted = false;
+                this.activeNodes = [];
+                this.intervalTimers = [];
+            }
+
+            init() {
+                if (!this.ctx) {
+                    const AudioContext = window.AudioContext || window.webkitAudioContext;
+                    this.ctx = new AudioContext();
+                    this.masterGain = this.ctx.createGain();
+                    this.masterGain.gain.value = this.isMuted ? 0 : this.volume;
+                    this.masterGain.connect(this.ctx.destination);
+                }
+                if (this.ctx.state === 'suspended') {
+                    this.ctx.resume();
+                }
+            }
+
+            setVolume(val) {
+                this.volume = val;
+                if (this.masterGain && !this.isMuted) {
+                    this.masterGain.gain.setTargetAtTime(val, this.ctx.currentTime, 0.05);
+                }
+            }
+
+            toggleMute() {
+                this.init();
+                this.isMuted = !this.isMuted;
+                if (this.masterGain) {
+                    this.masterGain.gain.setTargetAtTime(this.isMuted ? 0 : this.volume, this.ctx.currentTime, 0.05);
+                }
+                return this.isMuted;
+            }
+
+            stopCurrent() {
+                this.intervalTimers.forEach(id => clearInterval(id));
+                this.intervalTimers = [];
+
+                this.activeNodes.forEach(node => {
+                    try {
+                        if (node.stop) node.stop();
+                        if (node.disconnect) node.disconnect();
+                    } catch (e) {}
+                });
+                this.activeNodes = [];
+            }
+
+            playTrack(trackIndex) {
+                this.init();
+                // 若點擊已選中的音樂則切換為關閉
+                if (this.currentTrack === trackIndex) {
+                    this.stopCurrent();
+                    this.currentTrack = -1;
+                    return -1;
+                }
+
+                this.stopCurrent();
+                this.currentTrack = trackIndex;
+
+                if (trackIndex === 0) this._startSingingBowl();
+                else if (trackIndex === 1) this._startForestRain();
+                else if (trackIndex === 2) this._startDeepSpacePad();
+
+                return trackIndex;
+            }
+
+            // 音樂 1：空靈頌缽 (溫暖和諧泛音 + 隨機鐘聲共鳴)
+            _startSingingBowl() {
+                const now = this.ctx.currentTime;
+                const freqs = [174.61, 261.63, 392.00]; // F3, C4, G4 五度純淨和弦
+                
+                freqs.forEach((f, idx) => {
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = 'sine';
+                    osc.frequency.value = f;
+
+                    // 緩慢呼吸感 LFO
+                    const lfo = this.ctx.createOscillator();
+                    const lfoGain = this.ctx.createGain();
+                    lfo.frequency.value = 0.08 + idx * 0.03;
+                    lfoGain.gain.value = 0.04;
+                    lfo.connect(lfoGain);
+                    lfoGain.connect(gain.gain);
+
+                    gain.gain.setValueAtTime(0.001, now);
+                    gain.gain.exponentialRampToValueAtTime(0.08 / (idx + 1), now + 2);
+
+                    osc.connect(gain);
+                    gain.connect(this.masterGain);
+                    osc.start();
+                    lfo.start();
+                    this.activeNodes.push(osc, gain, lfo, lfoGain);
+                });
+
+                // 定期敲擊清脆頌缽泛音
+                const triggerBell = () => {
+                    if (this.currentTrack !== 0) return;
+                    const t = this.ctx.currentTime;
+                    const bellFreqs = [523.25, 587.33, 659.25, 783.99, 880.00];
+                    const f = bellFreqs[Math.floor(Math.random() * bellFreqs.length)];
+
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(f, t);
+
+                    gain.gain.setValueAtTime(0.0001, t);
+                    gain.gain.linearRampToValueAtTime(0.09, t + 0.08);
+                    gain.gain.exponentialRampToValueAtTime(0.0001, t + 6.5);
+
+                    osc.connect(gain);
+                    gain.connect(this.masterGain);
+                    osc.start(t);
+                    osc.stop(t + 6.6);
+                };
+
+                triggerBell();
+                this.intervalTimers.push(setInterval(triggerBell, 5500));
+            }
+
+            // 音樂 2：林間細雨 (粉紅噪音濾波雨聲 + 微風)
+            _startForestRain() {
+                const bufferSize = this.ctx.sampleRate * 4;
+                const noiseBuffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+                const output = noiseBuffer.getChannelData(0);
+                
+                // 生成粉紅噪音 (Pink Noise) 模擬自然細雨
+                let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+                for (let i = 0; i < bufferSize; i++) {
+                    const white = Math.random() * 2 - 1;
+                    b0 = 0.99886 * b0 + white * 0.0555179;
+                    b1 = 0.99332 * b1 + white * 0.0750759;
+                    b2 = 0.96900 * b2 + white * 0.1538520;
+                    b3 = 0.86650 * b3 + white * 0.3104856;
+                    b4 = 0.55000 * b4 + white * 0.5329522;
+                    b5 = -0.7616 * b5 - white * 0.0168980;
+                    output[i] = b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362;
+                    output[i] *= 0.04;
+                    b6 = white * 0.115926;
+                }
+
+                const whiteNoise = this.ctx.createBufferSource();
+                whiteNoise.buffer = noiseBuffer;
+                whiteNoise.loop = true;
+
+                const filter = this.ctx.createBiquadFilter();
+                filter.type = 'lowpass';
+                filter.frequency.value = 950;
+
+                const gain = this.ctx.createGain();
+                gain.gain.setValueAtTime(0.01, this.ctx.currentTime);
+                gain.gain.linearRampToValueAtTime(0.45, this.ctx.currentTime + 2);
+
+                whiteNoise.connect(filter);
+                filter.connect(gain);
+                gain.connect(this.masterGain);
+                whiteNoise.start();
+
+                this.activeNodes.push(whiteNoise, filter, gain);
+            }
+
+            // 音樂 3：深海星語 (深沉雙耳節拍氛圍 Pad)
+            _startDeepSpacePad() {
+                const now = this.ctx.currentTime;
+                const chord = [110.00, 164.81, 196.00, 246.94]; // Am7 冥想和弦
+                
+                chord.forEach((freq, i) => {
+                    const osc = this.ctx.createOscillator();
+                    const filter = this.ctx.createBiquadFilter();
+                    const gain = this.ctx.createGain();
+
+                    osc.type = i % 2 === 0 ? 'triangle' : 'sine';
+                    osc.frequency.value = freq;
+                    osc.detune.value = (i - 1.5) * 6; // 微幅失諧營造星際寬廣感
+
+                    filter.type = 'lowpass';
+                    filter.frequency.value = 420;
+
+                    gain.gain.setValueAtTime(0.001, now);
+                    gain.gain.exponentialRampToValueAtTime(0.075, now + 2.5);
+
+                    osc.connect(filter);
+                    filter.connect(gain);
+                    gain.connect(this.masterGain);
+                    osc.start();
+
+                    this.activeNodes.push(osc, filter, gain);
+                });
+            }
+
+            // 倒數結束溫柔提示音
+            playFinishChime() {
+                this.init();
+                const now = this.ctx.currentTime;
+                const notes = [523.25, 659.25, 783.99, 1046.50]; // C5 E5 G5 C6
+                notes.forEach((freq, idx) => {
+                    const t = now + idx * 0.28;
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(freq, t);
+
+                    gain.gain.setValueAtTime(0.001, t);
+                    gain.gain.linearRampToValueAtTime(0.18, t + 0.05);
+                    gain.gain.exponentialRampToValueAtTime(0.0001, t + 2.8);
+
+                    osc.connect(gain);
+                    gain.connect(this.masterGain);
+                    osc.start(t);
+                    osc.stop(t + 2.9);
+                });
+            }
+        }
+
+        /**
+         * ============================================================================
+         * 2. Three.js 3D 沉浸式唯美風景與粒子光環系統
+         * ============================================================================
+         */
+        class Immersive3DWorld {
+            constructor(containerId) {
+                this.container = document.getElementById(containerId);
+                this.scene = new THREE.Scene();
+                this.camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+                this.camera.position.set(0, 0, 28);
+
+                this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+                this.renderer.setSize(window.innerWidth, window.innerHeight);
+                this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+                this.container.appendChild(this.renderer.domElement);
+
+                // 3 種風景主題設定
+                this.themes = [
+                    {
+                        name: '極光雪夜',
+                        bgHex: 0x030b17,
+                        fogHex: 0x030b17,
+                        primaryColor: new THREE.Color(0x34d399),   // 翡翠極光綠
+                        secondaryColor: new THREE.Color(0x38bdf8), // 冰川藍
+                        glowCss: 'rgba(52, 211, 153, 0.55)',
+                        dotClass: 'bg-emerald-400 shadow-[0_0_12px_#34d399]',
+                        particleSpeedY: -0.025, // 飄雪緩降
+                        waveAmp: 1.8
+                    },
+                    {
+                        name: '晨霧森林',
+                        bgHex: 0x071712,
+                        fogHex: 0x071712,
+                        primaryColor: new THREE.Color(0xfbbf24),   // 晨曦流螢金
+                        secondaryColor: new THREE.Color(0x4ade80), // 嫩葉森綠
+                        glowCss: 'rgba(251, 191, 36, 0.5)',
+                        dotClass: 'bg-amber-400 shadow-[0_0_12px_#fbbf24]',
+                        particleSpeedY: 0.018, // 螢火蟲輕飄上升
+                        waveAmp: 1.1
+                    },
+                    {
+                        name: '靜謐星海',
+                        bgHex: 0x080518,
+                        fogHex: 0x080518,
+                        primaryColor: new THREE.Color(0xc084fc),   // 星雲紫羅蘭
+                        secondaryColor: new THREE.Color(0x60a5fa), // 深空湛藍
+                        glowCss: 'rgba(192, 132, 252, 0.58)',
+                        dotClass: 'bg-purple-400 shadow-[0_0_12px_#c084fc]',
+                        particleSpeedY: 0.004, // 星塵微浮
+                        waveAmp: 2.3
+                    }
+                ];
+
+                this.currentThemeIdx = 0;
+                this.targetPrimary = this.themes[0].primaryColor.clone();
+                this.targetSecondary = this.themes[0].secondaryColor.clone();
+                this.targetBg = new THREE.Color(this.themes[0].bgHex);
+
+                this.scene.background = this.targetBg.clone();
+                this.scene.fog = new THREE.FogExp2(this.themes[0].fogHex, 0.022);
+
+                // 滑鼠/觸控視角互動參數
+                this.mouseX = 0;
+                this.mouseY = 0;
+                this.isDragging = false;
+                this.prevMouseX = 0;
+                this.prevMouseY = 0;
+                this.rotOffsetX = 0;
+                this.rotOffsetY = 0;
+
+                // 脈衝加速特效參數
+                this.pulseBoost = 0;
+
+                this._buildObjects();
+                this._bindEvents();
+            }
+
+            _createCircleTexture() {
+                const canvas = document.createElement('canvas');
+                canvas.width = 64;
+                canvas.height = 64;
+                const ctx = canvas.getContext('2d');
+                const grad = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+                grad.addColorStop(0, 'rgba(255,255,255,1)');
+                grad.addColorStop(0.35, 'rgba(255,255,255,0.75)');
+                grad.addColorStop(1, 'rgba(255,255,255,0)');
+                ctx.fillStyle = grad;
+                ctx.fillRect(0, 0, 64, 64);
+                return new THREE.CanvasTexture(canvas);
+            }
+
+            _buildObjects() {
+                const spriteTex = this._createCircleTexture();
+
+                // 1. 中央 3D 能量粒子光環 (Core Energy Ring)
+                const ringCount = 900;
+                const ringGeo = new THREE.BufferGeometry();
+                const ringPos = new Float32Array(ringCount * 3);
+                const ringAngles = new Float32Array(ringCount);
+                const ringRadii = new Float32Array(ringCount);
+
+                for (let i = 0; i < ringCount; i++) {
+                    const angle = Math.random() * Math.PI * 2;
+                    const radius = 9.5 + (Math.random() - 0.5) * 2.8;
+                    ringAngles[i] = angle;
+                    ringRadii[i] = radius;
+                    ringPos[i * 3] = Math.cos(angle) * radius;
+                    ringPos[i * 3 + 1] = Math.sin(angle) * radius;
+                    ringPos[i * 3 + 2] = (Math.random() - 0.5) * 3.5;
+                }
+
+                ringGeo.setAttribute('position', new THREE.BufferAttribute(ringPos, 3));
+                this.ringData = { angles: ringAngles, radii: ringRadii };
+
+                this.ringMat = new THREE.PointsMaterial({
+                    size: 0.42,
+                    map: spriteTex,
+                    color: this.targetPrimary.clone(),
+                    transparent: true,
+                    opacity: 0.85,
+                    blending: THREE.AdditiveBlending,
+                    depthWrite: false
+                });
+
+                this.coreRing = new THREE.Points(ringGeo, this.ringMat);
+                this.scene.add(this.coreRing);
+
+                // 2. 環境氛圍漂浮粒子 (雪花 / 螢火蟲 / 星塵)
+                const ambientCount = 1200;
+                const ambGeo = new THREE.BufferGeometry();
+                const ambPos = new Float32Array(ambientCount * 3);
+                for (let i = 0; i < ambientCount; i++) {
+                    ambPos[i * 3] = (Math.random() - 0.5) * 75;
+                    ambPos[i * 3 + 1] = (Math.random() - 0.5) * 55;
+                    ambPos[i * 3 + 2] = (Math.random() - 0.5) * 55 - 8;
+                }
+                ambGeo.setAttribute('position', new THREE.BufferAttribute(ambPos, 3));
+
+                this.ambMat = new THREE.PointsMaterial({
+                    size: 0.35,
+                    map: spriteTex,
+                    color: this.targetSecondary.clone(),
+                    transparent: true,
+                    opacity: 0.7,
+                    blending: THREE.AdditiveBlending,
+                    depthWrite: false
+                });
+
+                this.ambientParticles = new THREE.Points(ambGeo, this.ambMat);
+                this.scene.add(this.ambientParticles);
+
+                // 3. 遠景波動絲綢極光/山巒網格 (3D Landscape Wave)
+                const planeGeo = new THREE.PlaneGeometry(90, 45, 48, 24);
+                this.planeBaseZ = new Float32Array(planeGeo.attributes.position.count);
+                for (let i = 0; i < planeGeo.attributes.position.count; i++) {
+                    this.planeBaseZ[i] = planeGeo.attributes.position.getZ(i);
+                }
+
+                this.waveMat = new THREE.MeshBasicMaterial({
+                    color: this.targetPrimary.clone(),
+                    wireframe: true,
+                    transparent: true,
+                    opacity: 0.14
+                });
+
+                this.landscapeWave = new THREE.Mesh(planeGeo, this.waveMat);
+                this.landscapeWave.rotation.x = -Math.PI * 0.36;
+                this.landscapeWave.position.set(0, -11, -12);
+                this.scene.add(this.landscapeWave);
+            }
+
+            switchTheme(index) {
+                if (index < 0 || index >= this.themes.length) return;
+                this.currentThemeIdx = index;
+                const theme = this.themes[index];
+                this.targetPrimary.copy(theme.primaryColor);
+                this.targetSecondary.copy(theme.secondaryColor);
+                this.targetBg.setHex(theme.bgHex);
+
+                // 同步更新 CSS 發光變數
+                document.documentElement.style.setProperty('--glow-color', theme.glowCss);
+                return theme;
+            }
+
+            triggerSecondPulse() {
+                this.pulseBoost = 1.0;
+            }
+
+            _bindEvents() {
+                window.addEventListener('resize', () => {
+                    this.camera.aspect = window.innerWidth / window.innerHeight;
+                    this.camera.updateProjectionMatrix();
+                    this.renderer.setSize(window.innerWidth, window.innerHeight);
+                });
+
+                // 滑鼠移動視差 + 拖曳旋轉角度
+                window.addEventListener('mousemove', (e) => {
+                    this.mouseX = (e.clientX / window.innerWidth) * 2 - 1;
+                    this.mouseY = -(e.clientY / window.innerHeight) * 2 + 1;
+
+                    if (this.isDragging) {
+                        const dx = e.clientX - this.prevMouseX;
+                        const dy = e.clientY - this.prevMouseY;
+                        this.rotOffsetY += dx * 0.004;
+                        this.rotOffsetX += dy * 0.004;
+                        this.prevMouseX = e.clientX;
+                        this.prevMouseY = e.clientY;
+                    }
+                });
+
+                this.container.addEventListener('mousedown', (e) => {
+                    this.isDragging = true;
+                    this.prevMouseX = e.clientX;
+                    this.prevMouseY = e.clientY;
+                });
+
+                window.addEventListener('mouseup', () => {
+                    this.isDragging = false;
+                });
+
+                // 觸控螢幕支援
+                this.container.addEventListener('touchstart', (e) => {
+                    if (e.touches.length === 1) {
+                        this.isDragging = true;
+                        this.prevMouseX = e.touches[0].clientX;
+                        this.prevMouseY = e.touches[0].clientY;
+                    }
+                }, { passive: true });
+
+                window.addEventListener('touchmove', (e) => {
+                    if (this.isDragging && e.touches.length === 1) {
+                        const dx = e.touches[0].clientX - this.prevMouseX;
+                        const dy = e.touches[0].clientY - this.prevMouseY;
+                        this.rotOffsetY += dx * 0.005;
+                        this.rotOffsetX += dy * 0.005;
+                        this.prevMouseX = e.touches[0].clientX;
+                        this.prevMouseY = e.touches[0].clientY;
+                    }
+                }, { passive: true });
+
+                window.addEventListener('touchend', () => {
+                    this.isDragging = false;
+                });
+            }
+
+            render(time) {
+                const t = time * 0.001;
+                const theme = this.themes[this.currentThemeIdx];
+
+                // 色彩平滑插值漸變
+                this.scene.background.lerp(this.targetBg, 0.03);
+                this.scene.fog.color.lerp(this.targetBg, 0.03);
+                this.ringMat.color.lerp(this.targetPrimary, 0.035);
+                this.ambMat.color.lerp(this.targetSecondary, 0.035);
+                this.waveMat.color.lerp(this.targetPrimary, 0.035);
+
+                // 脈衝能量衰減
+                this.pulseBoost *= 0.92;
+
+                // 1. 更新中央粒子光環旋轉與呼吸律動
+                const ringPositions = this.coreRing.geometry.attributes.position.array;
+                const count = this.ringData.angles.length;
+                for (let i = 0; i < count; i++) {
+                    this.ringData.angles[i] += 0.0025 + this.pulseBoost * 0.015;
+                    const wave = Math.sin(this.ringData.angles[i] * 4 + t * 1.8) * 0.45;
+                    const r = this.ringData.radii[i] + wave + this.pulseBoost * 0.9;
+                    ringPositions[i * 3] = Math.cos(this.ringData.angles[i]) * r;
+                    ringPositions[i * 3 + 1] = Math.sin(this.ringData.angles[i]) * r;
+                }
+                this.coreRing.geometry.attributes.position.needsUpdate = true;
+                this.coreRing.rotation.x = Math.sin(t * 0.3) * 0.18 + this.rotOffsetX;
+                this.coreRing.rotation.y = Math.cos(t * 0.25) * 0.18 + this.rotOffsetY;
+
+                // 2. 更新環境粒子飄移
+                const ambPos = this.ambientParticles.geometry.attributes.position.array;
+                for (let i = 0; i < ambPos.length; i += 3) {
+                    ambPos[i + 1] += theme.particleSpeedY;
+                    ambPos[i] += Math.sin(t + i) * 0.004;
+
+                    if (ambPos[i + 1] < -28) ambPos[i + 1] = 28;
+                    if (ambPos[i + 1] > 28) ambPos[i + 1] = -28;
+                }
+                this.ambientParticles.geometry.attributes.position.needsUpdate = true;
+                this.ambientParticles.rotation.y = t * 0.03 + this.rotOffsetY * 0.5;
+
+                // 3. 更新遠景波浪起伏
+                const waveAttr = this.landscapeWave.geometry.attributes.position;
+                for (let i = 0; i < waveAttr.count; i++) {
+                    const x = waveAttr.getX(i);
+                    const y = waveAttr.getY(i);
+                    const z = Math.sin(x * 0.12 + t * 0.9) * Math.cos(y * 0.15 + t * 0.7) * theme.waveAmp;
+                    waveAttr.setZ(i, z);
+                }
+                waveAttr.needsUpdate = true;
+
+                // 4. 攝影機平滑跟隨滑鼠視差
+                const targetCamX = this.mouseX * 2.2;
+                const targetCamY = this.mouseY * 1.5;
+                this.camera.position.x += (targetCamX - this.camera.position.x) * 0.04;
+                this.camera.position.y += (targetCamY - this.camera.position.y) * 0.04;
+                this.camera.lookAt(0, 0, 0);
+
+                this.renderer.render(this.scene, this.camera);
+            }
+        }
+
+        /**
+         * ============================================================================
+         * 3. 主應用程式控制器 (倒數邏輯、風景輪播、3D 卡片視差、UI 互動)
+         * ============================================================================
+         */
+        window.onload = function () {
+            const audioEngine = new AmbientAudioEngine();
+            const world3D = new Immersive3DWorld('canvas-container');
+
+            // 倒數計時器狀態
+            let initialSeconds = 25 * 60;
+            let remainingSeconds = initialSeconds;
+            let isRunning = false;
+            let timerInterval = null;
+
+            // 風景自動輪播狀態 (預設開啟，每 30 秒自動切換唯美風景)
+            let autoRotateScenes = true;
+            let currentSceneIndex = 0;
+            const SCENE_ROTATE_MS = 30000;
+            let sceneRotateTimer = null;
+
+            // DOM 元素快取
+            const elDigits = document.getElementById('timer-digits');
+            const elStatusBadge = document.getElementById('timer-status-badge');
+            const elRippleContainer = document.getElementById('ripple-container');
+            const elTimerCard = document.getElementById('timer-card');
+
+            const btnStartPause = document.getElementById('btn-start-pause');
+            const iconPlay = document.getElementById('icon-play');
+            const iconPause = document.getElementById('icon-pause');
+            const textStartPause = document.getElementById('text-start-pause');
+            const btnReset = document.getElementById('btn-reset');
+
+            const sceneBtns = document.querySelectorAll('.scene-btn');
+            const elCurrentSceneLabel = document.getElementById('current-scene-label');
+            const elSceneDot = document.getElementById('scene-indicator-dot');
+            const btnAutoRotate = document.getElementById('btn-auto-rotate');
+            const iconAutoRotate = document.getElementById('icon-auto-rotate');
+            const elFadeOverlay = document.getElementById('scene-fade-overlay');
+
+            const musicBtns = document.querySelectorAll('.music-btn');
+            const volumeSlider = document.getElementById('volume-slider');
+            const btnMute = document.getElementById('btn-mute');
+            const iconVolOn = document.getElementById('icon-vol-on');
+            const iconVolOff = document.getElementById('icon-vol-off');
+
+            // 格式化時間顯示 (支援 MM:SS 與 HH:MM:SS)
+            function formatTime(totalSec) {
+                const hrs = Math.floor(totalSec / 3600);
+                const mins = Math.floor((totalSec % 3600) / 60);
+                const secs = totalSec % 60;
+                const pad = (n) => String(n).padStart(2, '0');
+
+                if (hrs > 0) {
+                    elDigits.classList.remove('text-[6.8rem]', 'sm:text-[11rem]', 'md:text-[15rem]', 'lg:text-[18.5rem]');
+                    elDigits.classList.add('text-[4.6rem]', 'sm:text-[7.5rem]', 'md:text-[10.5rem]', 'lg:text-[13rem]');
+                    return `${pad(hrs)}:${pad(mins)}:${pad(secs)}`;
+                } else {
+                    elDigits.classList.remove('text-[4.6rem]', 'sm:text-[7.5rem]', 'md:text-[10.5rem]', 'lg:text-[13rem]');
+                    elDigits.classList.add('text-[6.8rem]', 'sm:text-[11rem]', 'md:text-[15rem]', 'lg:text-[18.5rem]');
+                    return `${pad(mins)}:${pad(secs)}`;
+                }
+            }
+
+            function updateDisplay() {
+                elDigits.textContent = formatTime(remainingSeconds);
+            }
+
+            // 觸發每秒光環脈衝特效
+            function triggerTickEffect() {
+                elDigits.classList.remove('tick-pulse');
+                void elDigits.offsetWidth; // 強制重繪以重新觸發 CSS 動畫
+                elDigits.classList.add('tick-pulse');
+
+                world3D.triggerSecondPulse();
+
+                // 生成擴散光波紋
+                const ring = document.createElement('div');
+                ring.className = 'pulse-ring';
+                elRippleContainer.appendChild(ring);
+                setTimeout(() => ring.remove(), 1450);
+            }
+
+            // 開始 / 暫停切換
+            function toggleTimer() {
+                if (isRunning) {
+                    pauseTimer();
+                } else {
+                    startTimer();
+                }
+            }
+
+            function startTimer() {
+                if (remainingSeconds <= 0) {
+                    remainingSeconds = initialSeconds;
+                }
+                isRunning = true;
+                iconPlay.classList.add('hidden');
+                iconPause.classList.remove('hidden');
+                textStartPause.textContent = '暫停計時';
+                elStatusBadge.textContent = 'FOCUSING · 沉浸進行中';
+
+                timerInterval = setInterval(() => {
+                    if (remainingSeconds > 0) {
+                        remainingSeconds--;
+                        updateDisplay();
+                        triggerTickEffect();
+                    }
+                    if (remainingSeconds === 0) {
+                        completeTimer();
+                    }
+                }, 1000);
+            }
+
+            function pauseTimer() {
+                isRunning = false;
+                clearInterval(timerInterval);
+                iconPlay.classList.remove('hidden');
+                iconPause.classList.add('hidden');
+                textStartPause.textContent = '繼續專注';
+                elStatusBadge.textContent = 'PAUSED · 已暫停';
+            }
+
+            function resetTimer() {
+                pauseTimer();
+                remainingSeconds = initialSeconds;
+                updateDisplay();
+                textStartPause.textContent = '開始專注';
+                elStatusBadge.textContent = 'READY · 專注時刻';
+            }
+
+            function completeTimer() {
+                pauseTimer();
+                textStartPause.textContent = '重新開始';
+                elStatusBadge.textContent = 'COMPLETED · 時光達成';
+                audioEngine.playFinishChime();
+
+                const toast = document.getElementById('finish-toast');
+                toast.classList.remove('opacity-0', 'pointer-events-none', '-translate-y-4');
+            }
+
+            // 切換風景主題 (帶柔焦過渡與UI同步)
+            function setScene(index) {
+                currentSceneIndex = index;
+                elFadeOverlay.style.opacity = '0.55';
+
+                setTimeout(() => {
+                    const theme = world3D.switchTheme(index);
+                    elCurrentSceneLabel.textContent = theme.name;
+                    elSceneDot.className = `w-2.5 h-2.5 rounded-full transition-colors duration-1000 ${theme.dotClass}`;
+
+                    sceneBtns.forEach((btn, idx) => {
+                        if (idx === index) {
+                            btn.classList.add('active', 'text-white');
+                            btn.classList.remove('text-white/80');
+                        } else {
+                            btn.classList.remove('active', 'text-white');
+                            btn.classList.add('text-white/80');
+                        }
+                    });
+
+                    elFadeOverlay.style.opacity = '0';
+                }, 280);
+            }
+
+            function startAutoSceneRotation() {
+                clearInterval(sceneRotateTimer);
+                if (!autoRotateScenes) return;
+                sceneRotateTimer = setInterval(() => {
+                    const nextIdx = (currentSceneIndex + 1) % 3;
+                    setScene(nextIdx);
+                    iconAutoRotate.style.transform = `rotate(${(nextIdx + 1) * 180}deg)`;
+                }, SCENE_ROTATE_MS);
+            }
+
+            // 綁定風景切換按鈕
+            sceneBtns.forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const idx = parseInt(btn.dataset.scene, 10);
+                    setScene(idx);
+                    if (autoRotateScenes) startAutoSceneRotation();
+                });
+            });
+
+            btnAutoRotate.addEventListener('click', () => {
+                autoRotateScenes = !autoRotateScenes;
+                btnAutoRotate.classList.toggle('active', autoRotateScenes);
+                if (autoRotateScenes) {
+                    startAutoSceneRotation();
+                } else {
+                    clearInterval(sceneRotateTimer);
+                }
+            });
+
+            // 綁定計時控制按鈕
+            btnStartPause.addEventListener('click', toggleTimer);
+            btnReset.addEventListener('click', resetTimer);
+
+            // 快速時間預設按鈕
+            document.querySelectorAll('.preset-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    document.querySelectorAll('.preset-btn').forEach(b => {
+                        b.classList.remove('active', 'text-white');
+                        b.classList.add('text-white/80');
+                    });
+                    btn.classList.add('active', 'text-white');
+                    btn.classList.remove('text-white/80');
+
+                    const mins = parseInt(btn.dataset.mins, 10);
+                    initialSeconds = mins * 60;
+                    resetTimer();
+                });
+            });
+
+            // 自訂時間彈窗互動
+            const modal = document.getElementById('custom-time-modal');
+            const modalCard = document.getElementById('custom-modal-card');
+            const inputMins = document.getElementById('input-minutes');
+            const inputSecs = document.getElementById('input-seconds');
+
+            function openCustomModal() {
+                inputMins.value = Math.floor(initialSeconds / 60);
+                inputSecs.value = String(initialSeconds % 60).padStart(2, '0');
+                modal.classList.remove('opacity-0', 'pointer-events-none');
+                modalCard.classList.remove('scale-95');
+                modalCard.classList.add('scale-100');
+            }
+
+            function closeCustomModal() {
+                modal.classList.add('opacity-0', 'pointer-events-none');
+                modalCard.classList.remove('scale-100');
+                modalCard.classList.add('scale-95');
+            }
+
+            document.getElementById('btn-open-custom').addEventListener('click', openCustomModal);
+            document.getElementById('timer-display-trigger').addEventListener('click', openCustomModal);
+            document.getElementById('btn-cancel-custom').addEventListener('click', closeCustomModal);
+
+            document.getElementById('btn-confirm-custom').addEventListener('click', () => {
+                let m = Math.max(0, Math.min(180, parseInt(inputMins.value, 10) || 0));
+                let s = Math.max(0, Math.min(59, parseInt(inputSecs.value, 10) || 0));
+                if (m === 0 && s === 0) s = 10; // 最少 10 秒
+
+                initialSeconds = m * 60 + s;
+                document.querySelectorAll('.preset-btn').forEach(b => b.classList.remove('active'));
+                resetTimer();
+                closeCustomModal();
+            });
+
+            // 關閉結束提示
+            document.getElementById('btn-dismiss-toast').addEventListener('click', () => {
+                document.getElementById('finish-toast').classList.add('opacity-0', 'pointer-events-none', '-translate-y-4');
+            });
+
+            // 綁定 3 首療癒音樂選擇
+            musicBtns.forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const trackIdx = parseInt(btn.dataset.music, 10);
+                    const activeIdx = audioEngine.playTrack(trackIdx);
+
+                    musicBtns.forEach((b, idx) => {
+                        if (idx === activeIdx) {
+                            b.classList.add('active', 'playing', 'text-white');
+                            b.classList.remove('text-white/85');
+                        } else {
+                            b.classList.remove('active', 'playing', 'text-white');
+                            b.classList.add('text-white/85');
+                        }
+                    });
+                });
+            });
+
+            // 音量滑桿與靜音按鈕
+            volumeSlider.addEventListener('input', (e) => {
+                audioEngine.setVolume(parseFloat(e.target.value));
+            });
+
+            btnMute.addEventListener('click', () => {
+                const muted = audioEngine.toggleMute();
+                iconVolOn.classList.toggle('hidden', muted);
+                iconVolOff.classList.toggle('hidden', !muted);
+            });
+
+            // 純淨模式 (Zen Mode) 與全螢幕切換
+            const btnZen = document.getElementById('btn-zen-mode');
+            const btnExitZen = document.getElementById('btn-exit-zen');
+
+            btnZen.addEventListener('click', () => {
+                document.body.classList.add('zen-mode');
+                btnExitZen.classList.remove('opacity-0', 'pointer-events-none');
+            });
+
+            btnExitZen.addEventListener('click', () => {
+                document.body.classList.remove('zen-mode');
+                btnExitZen.classList.add('opacity-0', 'pointer-events-none');
+            });
+
+            document.getElementById('btn-fullscreen').addEventListener('click', () => {
+                if (!document.fullscreenElement) {
+                    document.documentElement.requestFullscreen().catch(() => {});
+                } else {
+                    document.exitFullscreen().catch(() => {});
+                }
+            });
+
+            // 3D 懸浮卡片隨滑鼠微傾視差
+            window.addEventListener('mousemove', (e) => {
+                if (window.innerWidth < 768) return;
+                const xAxis = (window.innerWidth / 2 - e.clientX) / 45;
+                const yAxis = (window.innerHeight / 2 - e.clientY) / 45;
+                elTimerCard.style.transform = `rotateY(${-xAxis}deg) rotateX(${yAxis}deg)`;
+            });
+
+            // 啟動初始化
+            updateDisplay();
+            startAutoSceneRotation();
+
+            // 主動畫迴圈
+            function animate(time) {
+                requestAnimationFrame(animate);
+                world3D.render(time);
+            }
+            requestAnimationFrame(animate);
+        };
+    </script>
+</body>
+</html>
